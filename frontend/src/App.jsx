@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
@@ -49,10 +49,12 @@ const MainApp = () => {
   const [onlineUserIds, setOnlineUserIds] = useState(new Set());
   const [isOtherUserTyping, setIsOtherUserTyping] = useState(false);
 
-  // Cache user public keys to optimize E2EE key lookups
+  // Refs to prevent stale closures inside STOMP callbacks & sync timers
   const userPublicKeyCache = useRef(new Map());
+  const activeConversationRef = useRef(null);
+  activeConversationRef.current = activeConversation;
 
-  const getUserPublicKeys = async (targetUserId) => {
+  const getUserPublicKeys = useCallback(async (targetUserId) => {
     if (userPublicKeyCache.current.has(targetUserId)) {
       return userPublicKeyCache.current.get(targetUserId);
     }
@@ -67,7 +69,7 @@ const MainApp = () => {
       console.warn(`Failed to fetch public keys for user ${targetUserId}:`, err);
     }
     return null;
-  };
+  }, []);
 
   const getOtherParticipant = (participants, currentUserId) => {
     if (!participants || !Array.isArray(participants)) return null;
@@ -80,7 +82,7 @@ const MainApp = () => {
     return null;
   };
 
-  const decryptSingleMessage = async (msg, currentUserId, otherUser) => {
+  const decryptSingleMessage = useCallback(async (msg, currentUserId, otherUser) => {
     if (!msg) return msg;
 
     if (msg.content && msg.content !== '[Encrypted Message]') {
@@ -132,10 +134,10 @@ const MainApp = () => {
     }
 
     return msg;
-  };
+  }, [getUserPublicKeys]);
 
-  const fetchConversations = async () => {
-    setLoadingConversations(true);
+  const fetchConversations = useCallback(async (silent = false) => {
+    if (!silent) setLoadingConversations(true);
     try {
       const res = await api.get('/conversations');
       if (res.data && res.data.success) {
@@ -144,11 +146,11 @@ const MainApp = () => {
     } catch (err) {
       console.error('Failed to fetch user conversations:', err);
     } finally {
-      setLoadingConversations(false);
+      if (!silent) setLoadingConversations(false);
     }
-  };
+  }, []);
 
-  const fetchPendingRequests = async () => {
+  const fetchPendingRequests = useCallback(async () => {
     try {
       const res = await api.get('/chat-requests/pending');
       if (res.data && res.data.success) {
@@ -157,9 +159,9 @@ const MainApp = () => {
     } catch (err) {
       console.warn('Failed to fetch pending chat requests:', err);
     }
-  };
+  }, []);
 
-  const fetchFriends = async () => {
+  const fetchFriends = useCallback(async () => {
     try {
       const res = await api.get('/friends');
       if (res.data && res.data.success) {
@@ -173,29 +175,57 @@ const MainApp = () => {
     } catch (err) {
       console.warn('Failed to fetch friends list:', err);
     }
-  };
+  }, []);
+
+  const sendPresenceHeartbeat = useCallback(async () => {
+    try {
+      const res = await api.post('/presence/heartbeat');
+      if (res.data && res.data.success && Array.isArray(res.data.data)) {
+        setOnlineUserIds(new Set(res.data.data));
+      }
+    } catch (err) {
+      // ignore transient heartbeat failure
+    }
+  }, []);
+
+  const mergeFetchedMessages = useCallback(async (conv, currentUserId) => {
+    if (!conv || !currentUserId) return;
+    const otherUser = getOtherParticipant(conv.participants, currentUserId);
+    try {
+      const res = await api.get(`/conversations/${conv.id}/messages`);
+      if (res.data && res.data.success) {
+        const rawMessages = res.data.data;
+        const decryptedList = await Promise.all(
+          rawMessages.map((m) => decryptSingleMessage(m, currentUserId, otherUser))
+        );
+        setMessages((prev) => {
+          const pending = prev.filter((m) => m.status === 'pending' || m.status === 'failed');
+          const fetchedIds = new Set(decryptedList.map((m) => m.id));
+          const remainingPending = pending.filter(
+            (p) => !fetchedIds.has(p.id) && !decryptedList.some((d) => p.ciphertext && d.ciphertext === p.ciphertext)
+          );
+          return [...decryptedList, ...remainingPending];
+        });
+      }
+    } catch (err) {
+      console.warn('Failed to sync conversation messages:', err);
+    }
+  }, [decryptSingleMessage]);
 
   // Initialize WebSockets, Presence, Notifications & Friends on login
   useEffect(() => {
     if (isAuthenticated && token && user?.id) {
-      fetchConversations();
+      fetchConversations(false);
       fetchPendingRequests();
       fetchFriends();
+      sendPresenceHeartbeat();
 
-      // Fetch initial presence
-      api.get('/presence')
-        .then((res) => {
-          if (res.data && res.data.success && Array.isArray(res.data.data)) {
-            setOnlineUserIds(new Set(res.data.data));
-          }
-        })
-        .catch((err) => console.warn('Failed to fetch initial presence list:', err));
-
-      // Connect WebSockets
+      // Connect Native WebSocket STOMP
       websocketService.connect(
         token,
         () => {
           setIsConnected(true);
+          sendPresenceHeartbeat();
 
           websocketService.subscribeToPresence((event) => {
             if (event && event.userId) {
@@ -216,11 +246,14 @@ const MainApp = () => {
               fetchPendingRequests();
             }
             if (notification.type === 'CHAT_REQUEST_ACCEPTED') {
-              fetchConversations();
+              fetchConversations(true);
               fetchFriends();
             }
             if (notification.type === 'NEW_MESSAGE') {
-              fetchConversations();
+              fetchConversations(true);
+              if (activeConversationRef.current?.id === notification.conversationId) {
+                return; // Skip duplicate alert when chat is already open
+              }
             }
             setNotifications((prev) => [notification, ...prev]);
           });
@@ -235,14 +268,49 @@ const MainApp = () => {
     return () => {
       websocketService.disconnect();
     };
-  }, [isAuthenticated, token, user?.id]);
+  }, [isAuthenticated, token, user?.id, fetchConversations, fetchPendingRequests, fetchFriends, sendPresenceHeartbeat]);
 
-  // Load chat history & subscribe to STOMP topics when activeConversation changes
+  // Serverless-resilient background sync when tab is visible (handles multi-instance Vercel & 300s WS reconnects)
   useEffect(() => {
-    if (!activeConversation || !isAuthenticated) return;
+    if (!isAuthenticated || !user?.id) return;
+
+    const msgTimer = setInterval(() => {
+      if (document.visibilityState === 'visible' && activeConversationRef.current) {
+        mergeFetchedMessages(activeConversationRef.current, user.id);
+      }
+    }, 5000);
+
+    const metaTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        sendPresenceHeartbeat();
+        fetchPendingRequests();
+        fetchConversations(true);
+      }
+    }, 12000);
+
+    const handleFocus = () => {
+      sendPresenceHeartbeat();
+      fetchPendingRequests();
+      fetchConversations(true);
+      if (activeConversationRef.current) {
+        mergeFetchedMessages(activeConversationRef.current, user.id);
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      clearInterval(msgTimer);
+      clearInterval(metaTimer);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [isAuthenticated, user?.id, mergeFetchedMessages, sendPresenceHeartbeat, fetchPendingRequests, fetchConversations]);
+
+  // Fetch initial chat history when activeConversation changes
+  useEffect(() => {
+    if (!activeConversation || !isAuthenticated || !user?.id) return;
 
     setIsOtherUserTyping(false);
-    const otherUser = getOtherParticipant(activeConversation.participants, user?.id);
+    const otherUser = getOtherParticipant(activeConversation.participants, user.id);
 
     const fetchHistory = async () => {
       setLoadingMessages(true);
@@ -251,7 +319,7 @@ const MainApp = () => {
         if (res.data && res.data.success) {
           const rawMessages = res.data.data;
           const decryptedList = await Promise.all(
-            rawMessages.map((m) => decryptSingleMessage(m, user?.id, otherUser))
+            rawMessages.map((m) => decryptSingleMessage(m, user.id, otherUser))
           );
           setMessages(decryptedList);
         }
@@ -263,11 +331,18 @@ const MainApp = () => {
     };
 
     fetchHistory();
+  }, [activeConversation?.id, isAuthenticated, user?.id, decryptSingleMessage]);
+
+  // Subscribe to STOMP conversation & typing topics (re-subscribes automatically on WS reconnect)
+  useEffect(() => {
+    if (!activeConversation || !isAuthenticated || !user?.id || !isConnected) return;
+
+    const otherUser = getOtherParticipant(activeConversation.participants, user.id);
 
     const subscription = websocketService.subscribeToConversation(
       activeConversation.id,
       async (incomingMsg) => {
-        const processedMsg = await decryptSingleMessage(incomingMsg, user?.id, otherUser);
+        const processedMsg = await decryptSingleMessage(incomingMsg, user.id, otherUser);
 
         setMessages((prevMessages) => {
           const existingIndex = prevMessages.findIndex(
@@ -283,14 +358,14 @@ const MainApp = () => {
           return [...prevMessages, processedMsg];
         });
 
-        fetchConversations();
+        fetchConversations(true);
       }
     );
 
     const typingSub = websocketService.subscribeToTyping(
       activeConversation.id,
       (typingEvent) => {
-        if (typingEvent && typingEvent.userId !== user?.id) {
+        if (typingEvent && typingEvent.userId !== user.id) {
           setIsOtherUserTyping(!!typingEvent.typing);
         }
       }
@@ -300,7 +375,7 @@ const MainApp = () => {
       if (subscription) subscription.unsubscribe();
       if (typingSub) typingSub.unsubscribe();
     };
-  }, [activeConversation, isAuthenticated, user]);
+  }, [activeConversation?.id, isAuthenticated, user?.id, isConnected, decryptSingleMessage, fetchConversations]);
 
   // User search debounce
   useEffect(() => {
@@ -382,7 +457,7 @@ const MainApp = () => {
 
     setMessages((prev) => [...prev, pendingMsg]);
 
-    const sent = websocketService.sendMessage(
+    const sentViaWs = websocketService.sendMessage(
       activeConversation.id,
       plainContent,
       ciphertext,
@@ -390,7 +465,28 @@ const MainApp = () => {
       signature
     );
 
-    if (!sent) {
+    if (!sentViaWs) {
+      // Seamless REST fallback when WebSocket is reconnecting or scaled across instances
+      try {
+        const res = await api.post(`/conversations/${activeConversation.id}/messages`, {
+          conversationId: activeConversation.id,
+          content: plainContent,
+          ciphertext,
+          iv,
+          signature
+        });
+        if (res.data && res.data.success && res.data.data) {
+          const savedMsg = await decryptSingleMessage(res.data.data, user?.id, otherUser);
+          setMessages((prev) =>
+            prev.map((m) => (m.id === pendingMsg.id ? savedMsg : m))
+          );
+          fetchConversations(true);
+          return;
+        }
+      } catch (err) {
+        console.error('REST fallback send failed:', err);
+      }
+
       setMessages((prev) =>
         prev.map((m) => (m.id === pendingMsg.id ? { ...m, status: 'failed' } : m))
       );
@@ -438,9 +534,14 @@ const MainApp = () => {
   const handleDeleteConversation = async (conv) => {
     if (!window.confirm('Delete this conversation from your chat list?')) return;
 
-    setConversations((prev) => prev.filter((c) => c.id !== conv.id));
-    if (activeConversation?.id === conv.id) {
-      setActiveConversation(null);
+    try {
+      await api.delete(`/conversations/${conv.id}`);
+      setConversations((prev) => prev.filter((c) => c.id !== conv.id));
+      if (activeConversation?.id === conv.id) {
+        setActiveConversation(null);
+      }
+    } catch (err) {
+      console.error('Failed to delete conversation:', err);
     }
   };
 
@@ -450,20 +551,28 @@ const MainApp = () => {
       if (res.data && res.data.success) {
         const conv = res.data.data;
         setActiveConversation(conv);
-        fetchConversations();
+        fetchConversations(true);
       }
     } catch (err) {
       console.error('Failed to open friend chat:', err);
     }
   };
 
-  const handleNotificationClick = (item) => {
+  const handleNotificationClick = async (item) => {
     if (item.conversationId) {
       const targetConv = conversations.find((c) => c.id === item.conversationId);
       if (targetConv) {
         setActiveConversation(targetConv);
       } else {
-        fetchConversations();
+        try {
+          const res = await api.get(`/conversations/${item.conversationId}`);
+          if (res.data && res.data.success && res.data.data) {
+            setActiveConversation(res.data.data);
+          }
+        } catch (err) {
+          console.warn('Could not load conversation from notification:', err);
+        }
+        fetchConversations(true);
       }
     }
   };
@@ -574,7 +683,7 @@ const MainApp = () => {
           requestItem={selectedRequestForAccept}
           onClose={() => setSelectedRequestForAccept(null)}
           onRequestAccepted={(newConv) => {
-            fetchConversations();
+            fetchConversations(true);
             fetchPendingRequests();
             fetchFriends();
             if (newConv) setActiveConversation(newConv);

@@ -27,6 +27,9 @@ public class ConversationParticipant {
     @Column(name = "joined_at", nullable = false, updatable = false)
     private LocalDateTime joinedAt;
 
+    @Column(name = "is_hidden")
+    private Boolean hidden = false;
+
     public ConversationParticipant() {
     }
 
@@ -73,5 +76,13 @@ public class ConversationParticipant {
 
     public void setJoinedAt(LocalDateTime joinedAt) {
         this.joinedAt = joinedAt;
+    }
+
+    public boolean isHidden() {
+        return Boolean.TRUE.equals(hidden);
+    }
+
+    public void setHidden(boolean hidden) {
+        this.hidden = hidden;
     }
 }

@@ -5,6 +5,7 @@ import com.rtca.dto.ChatMessageRequest;
 import com.rtca.dto.ChatMessageResponse;
 import com.rtca.security.UserPrincipal;
 import com.rtca.service.MessageService;
+import com.rtca.service.RealtimeBroadcastService;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
@@ -19,10 +20,12 @@ import java.util.List;
 public class MessageController {
 
     private final MessageService messageService;
+    private final RealtimeBroadcastService broadcastService;
 
     @Autowired
-    public MessageController(MessageService messageService) {
+    public MessageController(MessageService messageService, RealtimeBroadcastService broadcastService) {
         this.messageService = messageService;
+        this.broadcastService = broadcastService;
     }
 
     @GetMapping("/{id}/messages")
@@ -42,6 +45,7 @@ public class MessageController {
 
         request.setConversationId(conversationId);
         ChatMessageResponse response = messageService.processAndSaveMessage(currentUser.getId(), request);
+        broadcastService.broadcastNewMessage(response, currentUser.getId(), currentUser.getUsername());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success("Message sent successfully.", response));
     }

@@ -265,11 +265,11 @@ export const ConversationView = ({
             loading={loadingMessages}
           />
 
-          {/* Message Composer */}
+          {/* Message Composer - stays enabled with REST fallback when WebSocket reconnects */}
           <MessageComposer
             onSendMessage={onSendMessage}
             onTyping={onTyping}
-            disabled={!isConnected}
+            disabled={false}
           />
         </>
       )}

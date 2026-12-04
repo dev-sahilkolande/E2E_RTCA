@@ -2,12 +2,10 @@ package com.rtca.controller;
 
 import com.rtca.dto.ChatMessageRequest;
 import com.rtca.dto.ChatMessageResponse;
-import com.rtca.dto.NotificationEvent;
 import com.rtca.dto.TypingEvent;
-import com.rtca.model.ConversationParticipant;
-import com.rtca.repository.ConversationParticipantRepository;
 import com.rtca.security.UserPrincipal;
 import com.rtca.service.MessageService;
+import com.rtca.service.RealtimeBroadcastService;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,7 +17,6 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.stereotype.Controller;
 
 import java.security.Principal;
-import java.util.List;
 
 @Controller
 public class ChatWebSocketController {
@@ -28,15 +25,15 @@ public class ChatWebSocketController {
 
     private final MessageService messageService;
     private final SimpMessagingTemplate messagingTemplate;
-    private final ConversationParticipantRepository participantRepository;
+    private final RealtimeBroadcastService broadcastService;
 
     @Autowired
     public ChatWebSocketController(MessageService messageService,
-                                  SimpMessagingTemplate messagingTemplate,
-                                  ConversationParticipantRepository participantRepository) {
+                                   SimpMessagingTemplate messagingTemplate,
+                                   RealtimeBroadcastService broadcastService) {
         this.messageService = messageService;
         this.messagingTemplate = messagingTemplate;
-        this.participantRepository = participantRepository;
+        this.broadcastService = broadcastService;
     }
 
     @MessageMapping("/chat.sendMessage")
@@ -57,30 +54,9 @@ public class ChatWebSocketController {
         }
 
         try {
-            // Sender identity comes ONLY from authenticated principal
             ChatMessageResponse response = messageService.processAndSaveMessage(currentUser.getId(), request);
-
-            // Broadcast message to all subscribed participants of this conversation topic
-            String destination = "/topic/conversation." + response.getConversationId();
-            messagingTemplate.convertAndSend(destination, response);
-
-            // Dispatch notification alert to other participants (shows who sent message and when)
-            List<ConversationParticipant> participants = participantRepository.findByConversationId(response.getConversationId());
-            for (ConversationParticipant p : participants) {
-                Long pId = p.getUser().getId();
-                if (!pId.equals(currentUser.getId())) {
-                    NotificationEvent notification = new NotificationEvent(
-                            "NEW_MESSAGE",
-                            currentUser.getId(),
-                            currentUser.getUsername(),
-                            response.getConversationId(),
-                            "New message from " + currentUser.getUsername()
-                    );
-                    messagingTemplate.convertAndSend("/topic/user." + pId + ".notifications", notification);
-                }
-            }
-
-            logger.info("Real-time message delivered to STOMP destination: {}", destination);
+            broadcastService.broadcastNewMessage(response, currentUser.getId(), currentUser.getUsername());
+            logger.info("Real-time message delivered for conversation: {}", response.getConversationId());
         } catch (Exception e) {
             logger.error("Failed to process and deliver real-time STOMP message: {}", e.getMessage());
         }

@@ -38,6 +38,10 @@ public class MessageService {
 
     @Transactional
     public ChatMessageResponse processAndSaveMessage(Long senderId, ChatMessageRequest request) {
+        if (request.getConversationId() == null) {
+            throw new IllegalArgumentException("Conversation ID is required.");
+        }
+
         if (request.getContent() == null || request.getContent().trim().isEmpty()) {
             throw new IllegalArgumentException("Message content cannot be empty.");
         }
@@ -67,9 +71,16 @@ public class MessageService {
         );
         Message savedMessage = messageRepository.save(message);
 
-        // Update conversation timestamp
+        // Update conversation timestamp and unhide for participants when a new message arrives
         conversation.setUpdatedAt(LocalDateTime.now());
         conversationRepository.save(conversation);
+
+        participantRepository.findByConversationId(conversation.getId()).forEach(cp -> {
+            if (cp.isHidden()) {
+                cp.setHidden(false);
+                participantRepository.save(cp);
+            }
+        });
 
         return ChatMessageResponse.fromEntity(savedMessage);
     }

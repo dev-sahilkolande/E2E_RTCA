@@ -18,6 +18,7 @@ import org.springframework.test.web.servlet.MvcResult;
 
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -149,5 +150,60 @@ public class UserDiscoveryConversationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success", is(false)))
                 .andExpect(jsonPath("$.message", containsString("Access Denied")));
+    }
+
+    @Test
+    @DisplayName("DELETE /api/conversations/{id} - Hide Conversation Per User & Reappear on New Message")
+    void testDeleteConversationPerUserAndUnhideOnNewMessage() throws Exception {
+        CreateConversationRequest request = new CreateConversationRequest(userBId);
+        MvcResult res = mockMvc.perform(post("/api/conversations")
+                        .header("Authorization", "Bearer " + userAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andReturn();
+
+        Long convId = objectMapper.readTree(res.getResponse().getContentAsString()).path("data").path("id").asLong();
+
+        // User A deletes/hides the conversation
+        mockMvc.perform(delete("/api/conversations/" + convId)
+                        .header("Authorization", "Bearer " + userAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)));
+
+        // Conversation is hidden for User A
+        mockMvc.perform(get("/api/conversations")
+                        .header("Authorization", "Bearer " + userAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(0)));
+
+        // Conversation remains visible for User B
+        mockMvc.perform(get("/api/conversations")
+                        .header("Authorization", "Bearer " + userBToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(1)));
+
+        // User B sends a message via REST fallback -> conversation automatically reappears for User A
+        mockMvc.perform(post("/api/conversations/" + convId + "/messages")
+                        .header("Authorization", "Bearer " + userBToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"content\":\"Hey again!\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.content", is("Hey again!")));
+
+        mockMvc.perform(get("/api/conversations")
+                        .header("Authorization", "Bearer " + userAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data", hasSize(1)));
+    }
+
+    @Test
+    @DisplayName("POST /api/presence/heartbeat - Cross-Instance Online Presence Tracking")
+    void testPresenceHeartbeat() throws Exception {
+        mockMvc.perform(post("/api/presence/heartbeat")
+                        .header("Authorization", "Bearer " + userAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success", is(true)))
+                .andExpect(jsonPath("$.data", hasItem(userAId.intValue())));
     }
 }

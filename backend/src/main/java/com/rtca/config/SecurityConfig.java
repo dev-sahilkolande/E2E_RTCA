@@ -73,7 +73,12 @@ public class SecurityConfig {
         
         List<String> origins = Arrays.stream(allowedOrigins.split(","))
                 .map(String::trim)
+                .filter(s -> !s.isEmpty())
                 .toList();
+
+        if (origins.isEmpty()) {
+            origins = List.of("*");
+        }
 
         configuration.setAllowedOriginPatterns(origins);
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));

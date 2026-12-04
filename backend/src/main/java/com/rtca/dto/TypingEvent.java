@@ -1,10 +1,15 @@
 package com.rtca.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 public class TypingEvent {
 
     private Long conversationId;
     private Long userId;
     private String username;
+    @JsonProperty("typing")
+    @JsonAlias("isTyping")
     private boolean isTyping;
 
     public TypingEvent() {

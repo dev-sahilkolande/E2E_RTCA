@@ -14,6 +14,6 @@ public interface ConversationRepository extends JpaRepository<Conversation, Long
 
     Optional<Conversation> findByUserPairKey(String userPairKey);
 
-    @Query("SELECT DISTINCT c FROM Conversation c JOIN c.participants p WHERE p.user.id = :userId ORDER BY c.updatedAt DESC")
+    @Query("SELECT DISTINCT c FROM Conversation c JOIN c.participants p WHERE p.user.id = :userId AND (p.hidden IS NULL OR p.hidden = false) ORDER BY c.updatedAt DESC")
     List<Conversation> findConversationsByUserId(@Param("userId") Long userId);
 }

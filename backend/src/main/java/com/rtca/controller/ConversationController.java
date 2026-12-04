@@ -51,4 +51,13 @@ public class ConversationController {
         ConversationDto dto = conversationService.getConversationById(id, currentUser.getId());
         return ResponseEntity.ok(ApiResponse.success("Conversation metadata retrieved.", dto));
     }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<ApiResponse<Void>> deleteConversation(
+            @PathVariable("id") Long id,
+            @AuthenticationPrincipal UserPrincipal currentUser) {
+
+        conversationService.deleteConversationForUser(id, currentUser.getId());
+        return ResponseEntity.ok(ApiResponse.success("Conversation removed from your chat list.", null));
+    }
 }

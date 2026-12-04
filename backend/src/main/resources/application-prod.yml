@@ -1,5 +1,6 @@
 server:
   port: ${PORT:8080}
+  forward-headers-strategy: framework
   servlet:
     context-path: /
 
@@ -14,7 +15,7 @@ spring:
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
       maximum-pool-size: 10
-      minimum-idle: 2
+      minimum-idle: 1
       idle-timeout: 300000
       max-lifetime: 1800000
 

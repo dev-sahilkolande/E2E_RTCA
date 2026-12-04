@@ -48,7 +48,15 @@ public class ConversationService {
 
         Optional<Conversation> existingOpt = conversationRepository.findByUserPairKey(pairKey);
         if (existingOpt.isPresent()) {
-            return ConversationDto.fromEntity(existingOpt.get());
+            Conversation existing = existingOpt.get();
+            participantRepository.findByConversationIdAndUserId(existing.getId(), currentUserId)
+                    .ifPresent(cp -> {
+                        if (cp.isHidden()) {
+                            cp.setHidden(false);
+                            participantRepository.save(cp);
+                        }
+                    });
+            return ConversationDto.fromEntity(existing);
         }
 
         // Create new direct conversation and attach bidirectional participants
@@ -82,5 +90,15 @@ public class ConversationService {
                 .orElseThrow(() -> new IllegalArgumentException("Conversation not found with ID: " + conversationId));
 
         return ConversationDto.fromEntity(conversation);
+    }
+
+    @Transactional
+    public void deleteConversationForUser(Long conversationId, Long currentUserId) {
+        ConversationParticipant participant = participantRepository
+                .findByConversationIdAndUserId(conversationId, currentUserId)
+                .orElseThrow(() -> new IllegalArgumentException("Access Denied: You are not a participant of this conversation."));
+
+        participant.setHidden(true);
+        participantRepository.save(participant);
     }
 }
