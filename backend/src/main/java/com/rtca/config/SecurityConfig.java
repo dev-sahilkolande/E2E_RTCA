@@ -58,7 +58,7 @@ public class SecurityConfig {
             .exceptionHandling(exception -> exception.authenticationEntryPoint(unauthorizedHandler))
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/health", "/api/auth/register", "/api/auth/login", "/ws/**").permitAll()
+                .requestMatchers("/", "/favicon.ico", "/api/health", "/api/auth/register", "/api/auth/login", "/ws/**").permitAll()
                 .anyRequest().authenticated()
             );
 

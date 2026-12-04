@@ -12,4 +12,4 @@ WORKDIR /app
 COPY --from=build /app/target/*.jar app.jar
 ENV PORT=80
 EXPOSE 80
-ENTRYPOINT ["sh", "-c", "exec java -Dspring.profiles.active=prod -Dserver.port=${PORT:-80} -XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -XX:+UseSerialGC -jar app.jar"]
+ENTRYPOINT ["sh", "-c", "exec java -Dspring.profiles.active=prod -Dserver.port=${PORT:-80} -XX:MaxRAMPercentage=75.0 -jar app.jar"]
